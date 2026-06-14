@@ -9,8 +9,11 @@ export default function DocxWindow() {
 	const dispatch = useAppDispatch();
 
   useEffect(() => {
+    if (!data || !ref.current) return;
 		const el = parseHtml(data.content).documentElement;
-	  el.getElementsByTagName('body').item(0).setAttribute('contentEditable', 'true');
+    const body = el.getElementsByTagName('body').item(0);
+    if (!body) return;
+	  body.setAttribute('contentEditable', 'true');
 	  ref.current.srcdoc = el.innerHTML;
   }, [data]);
 
@@ -18,6 +21,7 @@ export default function DocxWindow() {
   }
 
   async function extract() {
+    if (!ref.current?.contentDocument) return;
 		await dispatch(extractSelection(ref.current.contentDocument));
   }
   

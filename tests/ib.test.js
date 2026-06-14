@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { addContentAndProps } from '../src/utils';
+import { addContentAndProps } from '../src/utils/logseq';
 
 function dedent(segments, ...args) {
     const lines = segments

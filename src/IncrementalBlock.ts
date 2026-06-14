@@ -1,9 +1,8 @@
 import { BlockEntity, PageEntity } from "@logseq/libs/dist/LSPlugin.user";
 import Beta from "./algorithm/beta";
-import { toDashCase } from "./utils/utils";
-import { todayMidnight, dateDiffInDays, toEndOfDay } from "./utils/datetime";
-import { RENDERER_MACRO_NAME as MACRO_NAME } from "./globals";
-import { removeIbPropsFromContent, removePropsFromContent } from "./utils/logseq";
+import { todayMidnight, dateDiffInDays } from "./utils/datetime";
+import { getIbProperty, writeIbProperties } from "./db/ibRepository";
+import { IB_PROPS } from "./db/ibProperties";
 
 class IncrementalBlock {
   readonly uuid: string;
@@ -22,18 +21,14 @@ class IncrementalBlock {
     this.block = block ?? null;
     this.beta = Beta.fromProps(props);
     
-    const due = new Date(parseFloat(props['ibDue']));
+    const due = new Date(parseFloat(getIbProperty(props, IB_PROPS.due)));
     if (due instanceof Date && !isNaN(due.getTime())) {
-      // Set the time to midnight.
-      // Should already be the case, but sometimes users are
-      // naughty naughty so we need to fix things.
-      due.setHours(0, 0, 0, 0);
       this.dueDate = due;
     } else {
       this.dueDate = null;
     }
 
-    const sample = parseFloat(props['ibSample']);
+    const sample = parseFloat(getIbProperty(props, "ib-sample"));
     if (Beta.isValidSample(sample)) {
       this.sample = sample;
     } else if (this.beta) {
@@ -44,21 +39,21 @@ class IncrementalBlock {
       this.sample = null;
     }
 
-    const multiplier = parseFloat(props['ibMultiplier']);
+    const multiplier = parseFloat(getIbProperty(props, IB_PROPS.multiplier));
     if (typeof multiplier === 'number' && multiplier >= 1) {
       this.multiplier = multiplier;
     } else {
       this.multiplier = logseq.settings?.defaultMultiplier as number ?? 2.;
     }
 
-    const reps = parseFloat(props['ibReps']);
+    const reps = parseFloat(getIbProperty(props, IB_PROPS.reps));
     if (typeof reps === 'number' && reps >= 0 && Number.isInteger(reps)) {
       this.reps = reps;
     } else {
       this.reps = null;
     }
 
-    const interval = parseFloat(props['ibInterval']);
+    const interval = parseFloat(getIbProperty(props, IB_PROPS.interval));
     if (typeof interval === 'number' && interval >= 0) {
       this.interval = interval;
     } else {
@@ -109,16 +104,7 @@ class IncrementalBlock {
   }
 
   public async done() {
-    if (!this.block) return;
-    // Remove properties by content and using removeBlockProperty, since former only
-    // works when props are visible and latter when props are hidden.
-    const content = removeIbPropsFromContent(this.block.content).replace(MACRO_NAME, '');
-    for (let prop of Object.keys(this.properties)) {
-      if (prop.startsWith('ib')) {
-        logseq.Editor.removeBlockProperty(this.uuid, toDashCase(prop));
-      }
-    }
-    await logseq.Editor.updateBlock(this.uuid, content);
+    await writeIbProperties(this.uuid, { stage: "done", due: undefined });
   }
 
   public get priorityOnly() : boolean {

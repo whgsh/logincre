@@ -1,7 +1,8 @@
 import { TemporalDimension } from "@kitaitimakoto/media-fragment";
 import { secondsToString } from "../utils/datetime";
 import React from "react";
-import { MediaFragment } from "../types";
+import type { MediaFragment } from "../types";
+export type { MediaFragment } from "../types";
 
 export const mediaTypes = ['audio', 'video', 'youtube'];
 export declare type MediaType = typeof mediaTypes[number];
@@ -50,7 +51,7 @@ export function renderFragment(frag: MediaFragment, asMacro: boolean = true) : s
     const end = frag.end ? secondsToString(frag.end) : '';
     range = `${start}-${end}`;
   }
-  const loop = frag.loop.toString();
+  const loop = (frag.loop ?? false).toString();
   const str = `${frag.flag}, ${frag.url}, ${frag.format}, ${range}, ${frag.volume}, ${frag.rate}, ${loop}`;
   if (asMacro) return `{{renderer ${str}}}`;
   return str;

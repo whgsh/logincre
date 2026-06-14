@@ -5,13 +5,16 @@ import { getBlockHierarchyContent } from "../utils/logseq";
 import { nextInterval } from "../algorithm/scheduling";
 import { addDays, todayMidnight } from "../utils/datetime";
 import { logseq as PL } from "../../package.json";
-import { BetaParams, IncrementalBlock, QueueItem, Timestamp } from "../types";
-import { buildIbQueryWhereBlock, parseQueueIbs, QUEUE_IB_PULLS } from "../logseq/query";
+import { BetaParams, FsrsReviewRating, IncrementalBlock, QueueItem, Timestamp } from "../types";
 import Beta from "../algorithm/beta";
 import { BlockEntity } from "@logseq/libs/dist/LSPlugin";
 import { convertBlockToIb } from "../ib/create";
-import { ibFromProperties } from "../ib/read";
-import { doneIb } from "../ib/actions";
+import { readIb, writeIbProperties } from "../db/ibRepository";
+import { queryDueIbs } from "../db/ibQueries";
+import { scoreQueueItem } from "../algorithm/queueScoring";
+import { createNewFsrsState, scheduleFsrsReview } from "../algorithm/fsrsScheduler";
+import { ReadingScheduleInput, scheduleReadingAction } from "../algorithm/readingScheduler";
+import { appendReviewLog, ReviewLogEntry } from "../storage/reviewLogStore";
 
 export enum Popover { none, priority, schedule, actions, queue }
 
@@ -110,7 +113,7 @@ const learnSlice = createSlice({
       if (interval) {
         state.current.newInterval = interval;
       } else {
-        state.current.newInterval = nextInterval(state.current.ib);
+        state.current.newInterval = state.current.ib.scheduling ? nextInterval(state.current.ib) : 1;
       }
     },
     queueItemRemoved(state, action: PayloadAction<string>) {
@@ -162,6 +165,43 @@ const learnSlice = createSlice({
 
 export const { manuallyPrioritized, manuallyScheduled, queueItemAdded, queueItemRemoved, popoverVisible } = learnSlice.actions;
 
+type FinishRepArgs =
+  | { type: "fsrs"; rating: FsrsReviewRating }
+  | { type: "reading"; action: ReadingScheduleInput["action"]; manualIntervalDays?: number };
+
+function reviewLogId(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+}
+
+async function currentGraphName(): Promise<string> {
+  const graph = await (logseq.App as any).getCurrentGraph?.();
+  if (typeof graph === "string") return graph;
+  return graph?.name ?? graph?.path ?? logseq.baseInfo?.id ?? "default";
+}
+
+async function appendCurrentReviewLog(
+  current: CurrentIBData,
+  entry: Omit<ReviewLogEntry, "id" | "graph" | "uuid" | "timestamp" | "kind">
+) {
+  await appendReviewLog({
+    id: reviewLogId(),
+    graph: await currentGraphName(),
+    uuid: current.ib.uuid,
+    timestamp: Date.now(),
+    kind: current.ib.kind,
+    durationMs: Date.now() - current.start,
+    ...entry,
+  });
+}
+
+function queueScore(ib: IncrementalBlock, now: Date): number {
+  const base = scoreQueueItem(ib, now);
+  const mode = logseq.settings?.queueMode as string ?? "balanced";
+  if (mode === "memory-first" && ib.scheduler === "fsrs") return base + 100;
+  if (mode === "reading-first" && ib.scheduler === "reading") return base + 100;
+  return base;
+}
+
 
 /*
  * Some visual feedback is given to show that learning mode is on.
@@ -175,13 +215,7 @@ async function reflectLearningChangedInGui(learning: boolean, dueIbUuid?: string
     }
   `);
 
-  // Refresh the macro to add/remove the "next rep" button.
-  // This is hacky. Should probably use macro.ts/onMacroSlotted
-  // but this requires slot id and I dont know how to get it rn.
-  if (dueIbUuid) {
-    await logseq.Editor.editBlock(dueIbUuid);
-    await logseq.Editor.exitEditingMode();
-  }
+  void dueIbUuid;
 }
 
 export const stopLearning = () => {
@@ -197,30 +231,21 @@ export const startLearning = (type: 'due' | 'subset') => {
     let state = getState();
     const blockListenerActive = state.learn.blockListenerActive;
     
-    //await dispatch(getCurrentReviewCard());
-
     // Build queue
-    let whereBlock = buildIbQueryWhereBlock({dueDate: todayMidnight().getTime()});
-    if (type == 'subset') {
-      whereBlock = buildIbQueryWhereBlock(state.main.filters);
-    }
-    const query = `[
-      :find
-        ${QUEUE_IB_PULLS}
-      :where
-        [?b :block/properties ?prop]
-        [?b :block/page ?bp]
-        [(get ?prop :ib-a) _]
-        [(get ?prop :ib-b) _]
-        [(get ?prop :ib-due) _]
-        ${whereBlock}
-        ]`;
-    // Returns array of two-tuples: Page data object, and page ib count number
-    const ret = await logseq.DB.datascriptQuery(query);
-    const qibs = parseQueueIbs({ result: ret, sortByPriority: true });
-    const queue = qibs.map<QueueItem>(ib => {
-      return { type: 'source', uuid: ib.uuid, priority: ib.priority }
-    });
+    const now = new Date();
+    const fsrsEnabled = logseq.settings?.fsrsEnabled as boolean ?? true;
+    const dueIbs = (await queryDueIbs(now))
+      .filter((ib) => fsrsEnabled || ib.scheduler !== "fsrs");
+    const queue = [...dueIbs]
+      .sort((a: IncrementalBlock, b: IncrementalBlock) => queueScore(b, now) - queueScore(a, now))
+      .map<QueueItem>((ib: IncrementalBlock) => {
+        return {
+          type: ib.scheduler === "fsrs" ? "card" : "source",
+          uuid: ib.uuid,
+          priority: queueScore(ib, now),
+          scheduler: ib.scheduler,
+        };
+      });
     dispatch(learnSlice.actions.learningStarted(queue));
 
     state = getState();
@@ -229,16 +254,16 @@ export const startLearning = (type: 'due' | 'subset') => {
       await dispatch(nextRep());
 
       if (!blockListenerActive) {
-        logseq.DB.onChanged(({ blocks, txData, txMeta }) => {
+        logseq.DB.onChanged(async ({ blocks, txData, txMeta }) => {
           const state = getState();
           if (state.learn.learning && state.learn.autoIb && txMeta?.outlinerOp == 'insert-blocks') {
-            blocks.forEach(async (block) => {
-              convertBlockToIb({
+            for (const block of blocks) {
+              await convertBlockToIb({
                 uuid: block.uuid,
                 block,
                 backToEditing: true
               });
-            });
+            }
           }
         });
       }
@@ -334,10 +359,14 @@ export const nextIb = createAsyncThunk<CurrentIBData | null, void, { state: Root
         //@ts-ignore
         dispatch(stopLearning());
         logseq.UI.showMsg('Block not found', 'error');
-        return;
+        return null;
       }
       const contents = await getBlockHierarchyContent(nextItem.uuid, 3);
-      const ib = ibFromProperties(block.uuid, block.properties ?? {});
+      const ib = await readIb(block.uuid);
+      if (!ib) {
+        dispatch(queueItemRemoved(block.uuid));
+        return null;
+      }
       nextIbData = {
         item: nextItem,
         block,
@@ -346,14 +375,14 @@ export const nextIb = createAsyncThunk<CurrentIBData | null, void, { state: Root
         contents: contents,
         newContents: contents,
         newPriority: {...ib.betaParams},
-        newInterval: nextInterval(ib)
+        newInterval: ib.scheduling ? nextInterval(ib) : 1
       };
     }
     return nextIbData;
   },
   {
     condition: (_, { getState }) => {
-      const { learn } = getState(); 
+      const { learn } = getState() as RootState;
       if (learn.busy) return false;
     }
   }
@@ -399,65 +428,79 @@ export const nextRep = () => {
   }
 }
 
-/*
-Repetition has been completed. Updates priority and scheduling accordingly.
-
-TODO: replace upserts with updateBlock
-*/
-export const finishRep = (opts?: {}) => {
+export const finishRep = (opts?: FinishRepArgs) => {
   return async (dispatch: AppDispatch, getState: () => RootState) => {
     const { learn } = getState();
     let current = learn.current;
     
     if (current) {
-      /*
-      // If card, confirm card was reviewed
-      const cardId = current.qib.cardId;
-      if (cardId) {
-	try {
-	  const reviews = (await getCardReviews([cardId]))[cardId];
-	  const reviewsAfterStart = reviews
-            .filter((r) => r.id >= toUnixTimestamp(current!.start));
-
-          // If card was not reviewed, then finishRep button should not
-          // be able to be pressed. Hence this state should be unreachable
-          // and we throw an error.
-	  if (reviewsAfterStart.length == 0) {
-	    throw new Error('Card not reviewed')
-	  }
-
-          // If card was reviewed, but still in deck (failed to recall or
-          // still learning), have to add again to queue with new priority.
-          // This is essentially the functionality of laterRep, so we just
-          // re-use it here.
-          const cardData = (await getCardData([cardId]))[0];
-          if (cardData.deckName == anki.deckName) {
-            await dispatch(laterRep({ next: false }));  
-          }
-          
-	} catch (e: any) {
-	  logseq.UI.showMsg(e.toString(), 'error');
-	  dispatch(stopLearning());
-	  return;
-	}
+      const reviewedAt = new Date();
+      if (current.ib.scheduler === "fsrs") {
+        const action = opts?.type === "fsrs" ? opts : null;
+        if (!action) {
+          logseq.UI.showMsg("FSRS cards require Again, Hard, Good, or Easy.", "warning");
+          return;
+        }
+        const result = scheduleFsrsReview({
+          ib: current.ib,
+          rating: action.rating,
+          reviewedAt,
+        });
+        await writeIbProperties(current.ib.uuid, {
+          due: result.due,
+          reps: result.reps,
+          fsrs: result.fsrs,
+          stage: current.ib.stage === "inbox" ? "memorize" : current.ib.stage,
+        });
+        await appendCurrentReviewLog(current, {
+          scheduler: "fsrs",
+          stageBefore: current.ib.stage,
+          stageAfter: current.ib.stage === "inbox" ? "memorize" : current.ib.stage,
+          rating: action.rating,
+          dueBefore: current.ib.due,
+          dueAfter: result.due,
+          repsBefore: current.ib.reps,
+          repsAfter: result.reps,
+          fsrsBefore: current.ib.fsrs,
+          fsrsAfter: result.fsrs,
+        });
+      } else {
+        const action: Extract<FinishRepArgs, { type: "reading" }> = opts?.type === "reading"
+          ? opts
+          : { type: "reading", action: "processed" };
+        const ib: IncrementalBlock = {
+          ...current.ib,
+          betaParams: current.newPriority,
+          value: current.manualPriority ?? current.ib.value,
+        };
+        const result = scheduleReadingAction({
+          ib,
+          action: action.action,
+          reviewedAt,
+          manualIntervalDays: action.manualIntervalDays ?? current.manualInterval,
+        });
+        await writeIbProperties(current.ib.uuid, {
+          due: result.due,
+          stage: result.stage,
+          value: result.value,
+          reps: result.reps,
+          betaParams: result.betaParams,
+          reading: {
+            interval: result.interval,
+            multiplier: current.ib.reading?.multiplier ?? current.ib.scheduling?.multiplier,
+          },
+        });
+        await appendCurrentReviewLog(current, {
+          scheduler: "reading",
+          stageBefore: current.ib.stage,
+          stageAfter: result.stage,
+          readingAction: action.action,
+          dueBefore: current.ib.due,
+          dueAfter: result.due,
+          repsBefore: current.ib.reps,
+          repsAfter: result.reps,
+        });
       }
-      */
-      
-      // Update priority
-      let newBeta = Beta.fromParams(current.newPriority);
-      await logseq.Editor.upsertBlockProperty(current.ib.uuid, 'ib-a', newBeta.a);
-      await logseq.Editor.upsertBlockProperty(current.ib.uuid, 'ib-b', newBeta.b);
-
-      if (current.item.type != 'card') {
-        // Update schedule
-        const interval = current.manualInterval ?? nextInterval(current.ib);
-        const newDue = addDays(todayMidnight(), interval);
-        await logseq.Editor.upsertBlockProperty(current.ib.uuid, 'ib-interval', interval);
-        await logseq.Editor.upsertBlockProperty(current.ib.uuid, 'ib-due', newDue.getTime());
-
-        // Others
-        await logseq.Editor.upsertBlockProperty(current.ib.uuid, 'ib-reps', current.ib.scheduling!.reps + 1);
-      } 
     }
     await dispatch(nextRep());
   }
@@ -470,8 +513,103 @@ export const postponeRep = ({ interval }: { interval: number }) => {
     const { learn } = getState();
     let current = learn.current;
     if (current) {
-      const newDue = addDays(todayMidnight(), interval);
-      await logseq.Editor.upsertBlockProperty(current.ib.uuid, 'ib-due', newDue.getTime());
+      const newDue = current.ib.scheduler === "fsrs"
+        ? Date.now() + interval * 24 * 60 * 60 * 1000
+        : addDays(todayMidnight(), interval).getTime();
+      await writeIbProperties(current.ib.uuid, { due: newDue });
+      await appendCurrentReviewLog(current, {
+        scheduler: current.ib.scheduler === "fsrs" ? "fsrs" : "reading",
+        stageBefore: current.ib.stage,
+        stageAfter: current.ib.stage,
+        readingAction: "postponed",
+        dueBefore: current.ib.due,
+        dueAfter: newDue,
+        repsBefore: current.ib.reps,
+        repsAfter: current.ib.reps,
+      });
+    }
+    await dispatch(nextRep());
+  }
+}
+
+export const archiveRep = () => {
+  return async (dispatch: AppDispatch, getState: () => RootState) => {
+    const { learn } = getState();
+    const current = learn.current;
+    if (current) {
+      await writeIbProperties(current.ib.uuid, { stage: "archived", due: undefined });
+      await appendCurrentReviewLog(current, {
+        scheduler: current.ib.scheduler === "fsrs" ? "fsrs" : "reading",
+        stageBefore: current.ib.stage,
+        stageAfter: "archived",
+        readingAction: "archived",
+        dueBefore: current.ib.due,
+        dueAfter: undefined,
+        repsBefore: current.ib.reps,
+        repsAfter: current.ib.reps,
+      });
+    }
+    await dispatch(nextRep());
+  }
+}
+
+export const questionRep = () => {
+  return async (dispatch: AppDispatch, getState: () => RootState) => {
+    const { learn } = getState();
+    const current = learn.current;
+    if (current) {
+      await writeIbProperties(current.ib.uuid, {
+        scheduler: "reading",
+        kind: "question",
+        stage: "test",
+      });
+      await appendCurrentReviewLog(current, {
+        scheduler: "reading",
+        stageBefore: current.ib.stage,
+        stageAfter: "test",
+        readingAction: "question",
+        dueBefore: current.ib.due,
+        dueAfter: current.ib.due,
+        repsBefore: current.ib.reps,
+        repsAfter: current.ib.reps,
+      });
+    }
+    await dispatch(nextRep());
+  }
+}
+
+export const convertRepToFsrs = (kind: "cloze" | "card" = "cloze") => {
+  return async (dispatch: AppDispatch, getState: () => RootState) => {
+    if (!(logseq.settings?.fsrsEnabled as boolean ?? true)) {
+      logseq.UI.showMsg("FSRS scheduler is disabled in Incremental Blocks settings.", "warning");
+      return;
+    }
+    const { learn } = getState();
+    const current = learn.current;
+    if (current) {
+      const fsrs = createNewFsrsState({
+        desiredRetention: logseq.settings?.fsrsDesiredRetention as number ?? 0.9,
+      });
+      const due = Date.now();
+      await writeIbProperties(current.ib.uuid, {
+        scheduler: "fsrs",
+        kind,
+        stage: "memorize",
+        due,
+        reps: current.ib.reps,
+        fsrs,
+      });
+      await appendCurrentReviewLog(current, {
+        scheduler: "reading",
+        stageBefore: current.ib.stage,
+        stageAfter: "memorize",
+        readingAction: `convert-${kind}`,
+        dueBefore: current.ib.due,
+        dueAfter: due,
+        repsBefore: current.ib.reps,
+        repsAfter: current.ib.reps,
+        fsrsAfter: fsrs,
+      });
     }
     await dispatch(nextRep());
   }
@@ -500,7 +638,17 @@ export const doneRep = (opts?: {}) => {
     const { learn } = getState();
     let current = learn.current;
     if (current) {
-      await doneIb(current.ib);
+      await writeIbProperties(current.ib.uuid, { stage: "done", due: undefined });
+      await appendCurrentReviewLog(current, {
+        scheduler: current.ib.scheduler === "fsrs" ? "fsrs" : "reading",
+        stageBefore: current.ib.stage,
+        stageAfter: "done",
+        readingAction: "done",
+        dueBefore: current.ib.due,
+        dueAfter: undefined,
+        repsBefore: current.ib.reps,
+        repsAfter: current.ib.reps,
+      });
     }
     await dispatch(nextRep());
   }

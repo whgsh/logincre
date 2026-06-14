@@ -16,6 +16,7 @@ import { queueItemAdded, queueItemRemoved } from "../learn/learnSlice";
 import { queryQueueIbs } from "../logseq/query";
 import ScheduleView from "./ScheduleView";
 import { generateBlockRenderKey } from "../logseq/blockrender";
+import { writeIbProperties } from "../db/ibRepository";
 
 enum SideView { none, priority, schedule }
 
@@ -73,10 +74,14 @@ export default function IbPopover({ block }: { block: BlockEntity }) {
     const interval = initialIntervalFromMean(ib.beta!.mean);
     const due = new Date();
     due.setDate(due.getDate() + interval);
-    await logseq.Editor.updateBlock(block.uuid, ib.block!.content, { properties: {
-      'ib-due': due.getTime(),
-      'ib-interval': interval,
-    }});
+    await writeIbProperties(block.uuid, {
+      scheduler: "reading",
+      kind: "source",
+      stage: "inbox",
+      due: due.getTime(),
+      reps: ib.reps ?? 0,
+      reading: { interval, multiplier: ib.multiplier },
+    });
     resetProps(await IncrementalBlock.fromUuid(block.uuid, { propsOnly: false }));
   }
 
@@ -92,8 +97,10 @@ export default function IbPopover({ block }: { block: BlockEntity }) {
     } else {
       newBeta = betaFromMean(mean!, { currentBeta: baseBeta.current });
     }
-    await logseq.Editor.upsertBlockProperty(block.uuid, 'ib-a', newBeta.a);
-    await logseq.Editor.upsertBlockProperty(block.uuid, 'ib-b', newBeta.b);
+    await writeIbProperties(block.uuid, {
+      value: newBeta.mean,
+      betaParams: newBeta.params,
+    });
     setBeta(newBeta);
 
     // Update interval.
@@ -103,9 +110,11 @@ export default function IbPopover({ block }: { block: BlockEntity }) {
       const interval = initialIntervalFromMean(newBeta.mean);
       const due = new Date();
       due.setDate(due.getDate() + interval);
-      await logseq.Editor.upsertBlockProperty(block.uuid, 'ib-due', due.getTime());
-      await logseq.Editor.upsertBlockProperty(block.uuid, 'ib-interval', interval);
-      await logseq.Editor.upsertBlockProperty(block.uuid, 'ib-reps', 0);
+      await writeIbProperties(block.uuid, {
+        due: due.getTime(),
+        reps: 0,
+        reading: { interval },
+      });
       setDueDate(due);
       setInterval(interval);
     }
@@ -117,7 +126,7 @@ export default function IbPopover({ block }: { block: BlockEntity }) {
     setBusy(true);
     // Set the time of 'today' to midnight to only compare dates, not times
     date.setHours(0, 0, 0, 0);
-    await logseq.Editor.upsertBlockProperty(block.uuid, 'ib-due', date.getTime());
+    await writeIbProperties(block.uuid, { due: date.getTime() });
 
     // Update queue
     const today = todayMidnight();
@@ -139,7 +148,7 @@ export default function IbPopover({ block }: { block: BlockEntity }) {
   async function updateMultiplier(multiplier: number) {
     setBusy(true);
     if (!isFinite(multiplier)) multiplier = logseq.settings?.defaultMultiplier as number ?? 2.;
-    await logseq.Editor.upsertBlockProperty(block.uuid, 'ib-multiplier', multiplier);
+    await writeIbProperties(block.uuid, { reading: { multiplier } });
     setMultiplier(multiplier);
     setBusy(false);
   }
@@ -147,7 +156,7 @@ export default function IbPopover({ block }: { block: BlockEntity }) {
   async function updateInterval(interval: number) {
     setBusy(true);
     if (isFinite(interval)) {
-      await logseq.Editor.upsertBlockProperty(block.uuid, 'ib-interval', interval);
+      await writeIbProperties(block.uuid, { reading: { interval } });
       setInterval(interval);
     }
     setBusy(false);
@@ -155,8 +164,7 @@ export default function IbPopover({ block }: { block: BlockEntity }) {
 
   async function done() {
     setBusy(true)
-    const ib = await IncrementalBlock.fromUuid(block.uuid, { propsOnly: false });
-    await ib.done()
+    await writeIbProperties(block.uuid, { stage: "done", due: undefined });
     dispatch(queueItemRemoved(block.uuid));
     setBusy(false)
     logseq.hideMainUI();
@@ -293,4 +301,3 @@ function SidePriorityView({ currentBeta, newBeta } : { currentBeta: Beta, newBet
   </div>
   );
 }
-

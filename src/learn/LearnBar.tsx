@@ -1,6 +1,17 @@
 import React from "react";
 import { useAppDispatch, useAppSelector } from "../state/hooks";
-import { finishRep, getPriorityUpdates, Popover, popoverVisible, stopLearning } from "./learnSlice";
+import {
+  archiveRep,
+  convertRepToFsrs,
+  doneRep,
+  finishRep,
+  getPriorityUpdates,
+  Popover,
+  popoverVisible,
+  postponeRep,
+  questionRep,
+  stopLearning
+} from "./learnSlice";
 import PriorityComponent from "./PriorityComponent";
 import PriorityPopover from "./PriorityPopover";
 import ScheduleComponent from "./ScheduleComponent";
@@ -23,16 +34,6 @@ export default function LearnBar() {
     return () => clearInterval(pollTimer);
   }, []);
   
-  async function applyAction(action: Function, opts: Object = {}) {
-    //setBusy(true);
-    await dispatch(action(opts));
-    //setBusy(false);
-  }
-  
-  async function finish() {
-    await applyAction(finishRep);
-  }
-
   function quit() {
     dispatch(stopLearning());
   }
@@ -50,6 +51,33 @@ export default function LearnBar() {
     popoverView = <QueuePopover />;
     selfPos = 'self-end';
   }
+
+  const scheduler = currentIbData?.ib.scheduler ?? "reading";
+  const reps = currentIbData?.ib.reps ?? currentIbData?.ib.scheduling?.reps ?? 0;
+
+  const buttonClass = "w-fit text-white py-1 px-2 border-b-2 rounded bg-primary/90 hover:bg-primary";
+  const secondaryButtonClass = "w-fit py-1 px-2 border rounded hover:bg-secondary";
+  const actionButtons = scheduler === "fsrs" ? (
+    <>
+      <button className={buttonClass} onClick={() => dispatch(finishRep({ type: "fsrs", rating: "again" }))}>Again</button>
+      <button className={buttonClass} onClick={() => dispatch(finishRep({ type: "fsrs", rating: "hard" }))}>Hard</button>
+      <button className={buttonClass} onClick={() => dispatch(finishRep({ type: "fsrs", rating: "good" }))}>Good</button>
+      <button className={buttonClass} onClick={() => dispatch(finishRep({ type: "fsrs", rating: "easy" }))}>Easy</button>
+      <button className={secondaryButtonClass} onClick={() => dispatch(postponeRep({ interval: 1 }))}>Later</button>
+      <button className={secondaryButtonClass} onClick={() => dispatch(archiveRep())}>Archive</button>
+    </>
+  ) : (
+    <>
+      <button className={buttonClass} onClick={() => dispatch(finishRep({ type: "reading", action: "skimmed" }))}>Skimmed</button>
+      <button className={buttonClass} onClick={() => dispatch(finishRep({ type: "reading", action: "processed" }))}>Processed</button>
+      <button className={buttonClass} onClick={() => dispatch(finishRep({ type: "reading", action: "extracted" }))}>Extract</button>
+      <button className={secondaryButtonClass} onClick={() => dispatch(questionRep())}>Question</button>
+      <button className={secondaryButtonClass} onClick={() => dispatch(convertRepToFsrs("cloze"))}>Cloze</button>
+      <button className={secondaryButtonClass} onClick={() => dispatch(postponeRep({ interval: 1 }))}>Later</button>
+      <button className={secondaryButtonClass} onClick={() => dispatch(archiveRep())}>Archive</button>
+      <button className={secondaryButtonClass} onClick={() => dispatch(doneRep())}>Done</button>
+    </>
+  );
 
   return (
     <div
@@ -71,17 +99,16 @@ export default function LearnBar() {
           //height: 40
         }}
       >
-        <button 
-          className="w-fit text-white py-1 px-1 w-1/6 border-b-2 rounded bg-primary/90 hover:bg-primary"
-          onClick={finish}
+        <div
+          className="flex space-x-1"
           onMouseEnter={() => dispatch(popoverVisible(Popover.none))}
         >
-           Next
-        </button>
+          {actionButtons}
+        </div>
 
         <span className={`text-xs ${theme.TXT_MUTED} flex flex-col items-center justify-end`}>
           <i className="ti ti-repeat"></i>
-          <span>{(currentIbData?.ib.scheduling?.reps ?? 0) + 1}</span>
+          <span>{reps + 1}</span>
         </span>
         
         <button 
@@ -91,9 +118,9 @@ export default function LearnBar() {
           <i style={{fontSize: 20, color: 'gray'}} className="ti ti-dots-circle-horizontal self-center"></i>
         </button>
         
-        <PriorityComponent />
+        {scheduler !== "fsrs" && <PriorityComponent />}
 
-        <ScheduleComponent />
+        {scheduler !== "fsrs" && <ScheduleComponent />}
         
         <SettingsComponent />
         

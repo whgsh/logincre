@@ -47,11 +47,13 @@ function wrapSelectedNode(node: Node, startOffset: number, endOffset: number | n
 	if (node.nodeType === Node.TEXT_NODE) {
 		return wrapSelectedText(node, startOffset, endOffset, classes);
 	}
+	return node;
 }
 
 function wrapSelectedText(textNode: Node, startOffset: number, endOffset: number | null, classes: Array<string>) : Node {
 	let text = textNode.nodeValue;
 	let parent = textNode.parentNode;
+	if (text == null || parent == null) return textNode;
 
 	let beforeText = text.substring(0, startOffset);
 	let highlightText = text.substring(startOffset, endOffset !== null ? endOffset : text.length);
@@ -68,4 +70,3 @@ function wrapSelectedText(textNode: Node, startOffset: number, endOffset: number
 	parent.removeChild(textNode);
 	return span;
 }
-

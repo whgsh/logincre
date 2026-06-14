@@ -1,13 +1,14 @@
 import IncrementalBlock from "../IncrementalBlock";
 import { average } from "../utils/utils";
-import { addContentAndProps } from "../utils/logseq";
 import { BlockEntity } from "@logseq/libs/dist/LSPlugin";
 import Beta from "../algorithm/beta";
 import { queryBlockRefs } from "../logseq/query";
 import { initialIntervalFromMean } from "../algorithm/scheduling";
 import { renderAndObserveUuid } from "../logseq/blockrender";
-import { ibFromProperties } from "./read";
 import { addDays, todayMidnight } from "../utils/datetime";
+import { IB_PROPS } from "../db/ibProperties";
+import { writeIbProperties } from "../db/ibRepository";
+import { IncrementalBlock as IbData } from "../types";
 
 function blockRefsToBeta(refIbs: IncrementalBlock[]) : Beta | null {
   const as: number[] = [];
@@ -31,6 +32,10 @@ export async function generateNewIbProps(uuid?: string) : Promise<Record<string,
   const due = addDays(todayMidnight(), interval);
   return {
     id: uuid,
+    [IB_PROPS.scheduler]: "reading",
+    [IB_PROPS.kind]: "source",
+    [IB_PROPS.stage]: "inbox",
+    [IB_PROPS.value]: 0.5,
     'ib-a': 1, 'ib-b': 1,
     'ib-reps': 0, 'ib-multiplier': multiplier,
     'ib-interval': interval, 'ib-due': due.getTime()
@@ -62,6 +67,9 @@ export async function generateIbPropsFromBlock({ uuid, priorityOnly=false, block
   }
   
   const props: Record<string, any> = { id: uuid };
+  props[IB_PROPS.scheduler] = "reading";
+  props[IB_PROPS.kind] = "source";
+  props[IB_PROPS.stage] = "inbox";
   if (priorityOnly == false) {
     props['ib-multiplier'] = ib.multiplier;
     props['ib-reps'] = ib.reps ?? 0;
@@ -88,6 +96,7 @@ export async function generateIbPropsFromBlock({ uuid, priorityOnly=false, block
   }
   props['ib-a'] = beta.a;
   props['ib-b'] = beta.b;
+  props[IB_PROPS.value] = beta.mean;
 
   if (priorityOnly == false) {
     const interval = initialIntervalFromMean(beta.mean);
@@ -97,6 +106,25 @@ export async function generateIbPropsFromBlock({ uuid, priorityOnly=false, block
     props['ib-interval'] = interval;
   }
   return props;
+}
+
+function propsToIbPatch(props: Record<string, any>): Partial<IbData> {
+  return {
+    scheduler: props[IB_PROPS.scheduler] as IbData["scheduler"],
+    kind: props[IB_PROPS.kind] as IbData["kind"],
+    stage: props[IB_PROPS.stage] as IbData["stage"],
+    value: props[IB_PROPS.value] as number,
+    due: props[IB_PROPS.due] as number | undefined,
+    reps: (props[IB_PROPS.reps] ?? 0) as number,
+    betaParams: {
+      a: props[IB_PROPS.betaA],
+      b: props[IB_PROPS.betaB],
+    },
+    reading: {
+      interval: props[IB_PROPS.interval],
+      multiplier: props[IB_PROPS.multiplier],
+    },
+  };
 }
 
 /*
@@ -109,13 +137,12 @@ interface BlockToIb {
 }
 
 export async function convertBlockToIb({ uuid, block, priorityOnly=false, backToEditing=false }: BlockToIb) {
-  let content: string = '';
   let isEditing = false;
   const cursorPos = await logseq.Editor.getEditingCursorPosition();
 
   if (!block) {
     // If editing, get content
-    content = await logseq.Editor.getEditingBlockContent();
+    const content = await logseq.Editor.getEditingBlockContent();
     if (content) isEditing = true;
     block = await logseq.Editor.getBlock(uuid);
   }
@@ -125,22 +152,14 @@ export async function convertBlockToIb({ uuid, block, priorityOnly=false, backTo
     return;
   }
 
-  if (!content) content = block.content;
-
   const props = await generateIbPropsFromBlock({ uuid, priorityOnly, block });
   if (!props) {
     logseq.UI.showMsg('Failed to generate ib properties', 'error');
     return;
   }
 
-  // await logseq.Editor.updateBlock(uuid, content, { properties: props });
-
-  // TODO: This doesn't update existing params
-  let addition = '';
-  //  if (!content.includes(RENDERER_MACRO_NAME)) addition = RENDERER_MACRO_NAME;
-  const newContent = addContentAndProps(content, { addition, props });
-  await logseq.Editor.updateBlock(uuid, newContent);
-  await logseq.Editor.exitEditingMode();
+  await writeIbProperties(uuid, propsToIbPatch(props));
+  if (isEditing) await logseq.Editor.exitEditingMode();
 
   renderAndObserveUuid(uuid);
   
@@ -150,4 +169,3 @@ export async function convertBlockToIb({ uuid, block, priorityOnly=false, backTo
     }, 100);
   } 
 }
-

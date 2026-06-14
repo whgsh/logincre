@@ -4,6 +4,18 @@ import { buildIbQueryWhereBlock, parseQueueIbs, queryIbRefs, queryTotalDue, QUEU
 import { Equality, FilterMode, filterModes, IbFilters, QueueIb, Ref, Timestamp } from "../types";
 import { todayMidnight, addDays } from "../utils/datetime";
 import { ibFromProperties } from "../ib/read";
+import { queryAllIbs, queryDueFsrsIbs, queryDueReadingIbs } from "../db/ibQueries";
+import { writeIbProperties } from "../db/ibRepository";
+import { readReviewLogs } from "../storage/reviewLogStore";
+
+export interface DashboardStats {
+  dueFsrs: number;
+  dueReading: number;
+  overdue: number;
+  newExtracts: number;
+  archivedToday: number;
+  estimatedWorkloadMinutes: number;
+}
 
 interface Collection {
   name: string,
@@ -19,6 +31,7 @@ interface CollectionIbs {
 interface MainState {
   busy: boolean,
   totalDue?: number,
+  dashboard: DashboardStats,
   filters: IbFilters,
   collections: Collection[],
   refs: Ref[],
@@ -36,6 +49,14 @@ interface MainState {
 
 const initialState: MainState = {
   busy: false,
+  dashboard: {
+    dueFsrs: 0,
+    dueReading: 0,
+    overdue: 0,
+    newExtracts: 0,
+    archivedToday: 0,
+    estimatedWorkloadMinutes: 0,
+  },
   filters: {
     dueDate: null,
     dueDateEq: '≤',
@@ -89,6 +110,9 @@ const mainSlice = createSlice({
     totalDueLoaded(state, action: PayloadAction<number>) {
       state.totalDue = action.payload;
     },
+    dashboardLoaded(state, action: PayloadAction<DashboardStats>) {
+      state.dashboard = action.payload;
+    },
     actionPerformed(state) {
       state.lastActionDate = new Date().getTime();
     }
@@ -96,6 +120,27 @@ const mainSlice = createSlice({
 });
 
 export const { gotBusy } = mainSlice.actions;
+
+async function currentGraphName(): Promise<string> {
+  const graph = await (logseq.App as any).getCurrentGraph?.();
+  if (typeof graph === "string") return graph;
+  return graph?.name ?? graph?.path ?? logseq.baseInfo?.id ?? "default";
+}
+
+async function archivedTodayCount(): Promise<number> {
+  try {
+    const from = todayMidnight();
+    const to = addDays(from, 1);
+    const logs = await readReviewLogs({
+      graphName: await currentGraphName(),
+      from,
+      to,
+    });
+    return logs.filter((log) => log.stageAfter === "archived").length;
+  } catch {
+    return 0;
+  }
+}
 
 /*
  * Update all:
@@ -110,9 +155,30 @@ export const refreshAll = () => {
 
     dispatch(gotBusy(true));
 
-    // Total due
-    const totalDue = await queryTotalDue(todayMidnight());
+    const now = new Date();
+    const [dueFsrs, dueReading, allIbs, archivedToday] = await Promise.all([
+      queryDueFsrsIbs(now),
+      queryDueReadingIbs(now),
+      queryAllIbs({ includeArchived: true }),
+      archivedTodayCount(),
+    ]);
+    const totalDue = dueFsrs.length + dueReading.length;
     dispatch(mainSlice.actions.totalDueLoaded(totalDue));
+    dispatch(mainSlice.actions.dashboardLoaded({
+      dueFsrs: dueFsrs.length,
+      dueReading: dueReading.length,
+      overdue: allIbs.filter((ib) =>
+        ib.stage !== "archived" &&
+        ib.stage !== "done" &&
+        ib.due != null &&
+        ib.due < now.getTime()
+      ).length,
+      newExtracts: allIbs.filter((ib) =>
+        ib.kind === "extract" && ib.stage !== "archived" && ib.stage !== "done"
+      ).length,
+      archivedToday,
+      estimatedWorkloadMinutes: Math.ceil(dueFsrs.length * 0.5 + dueReading.length * 2),
+    }));
     
     // All refs/tags
     const refs = await queryIbRefs();
@@ -344,11 +410,11 @@ export const postponeSelected = (start: number, end: number) => {
       const ret = await logseq.DB.datascriptQuery(query);
       await Promise.all(ret.map(async (r: any) => {
         const ib = ibFromProperties(r[0]['uuid'], r[0]['properties']);
-        if (!ib.scheduling) return;
+        if (!ib || !ib.scheduling) return;
         const interval = start + Math.random() * (end - start);
         if (Number.isNaN(interval)) return;
         const date = addDays(todayMidnight(), interval);
-        await logseq.Editor.upsertBlockProperty(ib.uuid, 'ib-due', date.getTime());
+        await writeIbProperties(ib.uuid, { due: date.getTime() });
       }));
     } catch (e) {
       console.error(e);

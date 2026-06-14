@@ -41,17 +41,27 @@ export const { } = docxSlice.actions;
 export const openDocFromUUID = (uuid: string) => {
   return async (dispatch: AppDispatch, getState: () => RootState) : Promise<boolean> => {
     const state = getState();
-    if (state.docx.busy) return;
+    if (state.docx.busy) return false;
     dispatch(docxSlice.actions.gotBusy(true));
 
     //
     const block = await logseq.Editor.getBlock(uuid);
+    if (!block) {
+      logseq.UI.showMsg('Document block not found', 'error');
+      dispatch(docxSlice.actions.gotBusy(false));
+      return false;
+    }
     const page = await logseq.Editor.getPage(block.parent.id);
+    if (!page) {
+      logseq.UI.showMsg('Document page not found', 'error');
+      dispatch(docxSlice.actions.gotBusy(false));
+      return false;
+    }
     const ib = ibFromProperties(uuid, block.properties ?? {});
     if (ib == null) {
       logseq.UI.showMsg('Ib not found', 'error');
       dispatch(docxSlice.actions.gotBusy(false));
-      return;
+      return false;
     }
 
     // Load content
@@ -60,7 +70,7 @@ export const openDocFromUUID = (uuid: string) => {
     if (!content) {
       logseq.UI.showMsg('Document not found', 'error');
       dispatch(docxSlice.actions.gotBusy(false));
-      return;
+      return false;
     }
     content = content.replace('</head>', `
     <style type="text/css">
@@ -73,20 +83,22 @@ export const openDocFromUUID = (uuid: string) => {
 
     dispatch(docxSlice.actions.docLoaded({ ib, content, page, block }));
     dispatch(docxSlice.actions.gotBusy(false));
+    return true;
   }
 }
 
 export const extractSelection = (document: Document) => {
   return async (dispatch: AppDispatch, getState: () => RootState) : Promise<boolean> => {
     const state = getState();
-    if (state.docx.busy) return;
+    if (state.docx.busy) return false;
     const data = state.docx.data;
-    if (!data) return;
+    if (!data) return false;
     
     const selection = document.getSelection();
+    if (!selection) return false;
     if (!selection.rangeCount) {
       logseq.UI.showMsg('Nothing selected to extract', 'warning');
-      return;
+      return false;
     }
 
     dispatch(docxSlice.actions.gotBusy(true));
@@ -105,6 +117,7 @@ export const extractSelection = (document: Document) => {
     await createDoc({ title, html, parent, uuid });
     
     dispatch(docxSlice.actions.gotBusy(false));
+    return true;
   }
 }
 

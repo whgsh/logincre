@@ -18,6 +18,41 @@ const settings: SettingSchemaDesc[] = [
     type: 'number'
   },
   {
+    key: "fsrsEnabled",
+    title: "Enable FSRS scheduler",
+    description: "Use FSRS scheduling for cloze and card blocks.",
+    default: true,
+    type: "boolean"
+  },
+  {
+    key: "fsrsDesiredRetention",
+    title: "FSRS desired retention",
+    description: "Recommended default: 0.90. Higher values increase review workload.",
+    default: 0.9,
+    type: "number"
+  },
+  {
+    key: "dailyReviewBudgetMinutes",
+    title: "Daily review budget in minutes",
+    description: "Used to estimate daily workload.",
+    default: 30,
+    type: "number"
+  },
+  {
+    key: "queueMode",
+    title: "Queue mode",
+    description: "balanced | memory-first | reading-first",
+    default: "balanced",
+    type: "string"
+  },
+  {
+    key: "autoBurySiblings",
+    title: "Auto bury sibling blocks",
+    description: "Avoid reviewing related sibling blocks together.",
+    default: true,
+    type: "boolean"
+  },
+  {
     key: 'queueTimer',
     title: 'Queue update frequency',
     description: 'In minutes. Only updates once the menu icon has been clicked.',

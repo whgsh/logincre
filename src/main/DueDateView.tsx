@@ -113,8 +113,8 @@ function Chart() {
       if (!dates.includes(tomorrow)) counts.set(tomorrow, 0);
     }
     const dataValues = Array.from(counts.keys())
-      .toSorted((a, b) => a - b)
-      .map(date => { return { x: new Date(date), y: counts.get(date) }});
+      .sort((a: number, b: number) => a - b)
+      .map((date: number) => { return { x: new Date(date), y: counts.get(date) }});
     setAllData(dataValues);
   }
 

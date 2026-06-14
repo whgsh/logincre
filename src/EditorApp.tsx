@@ -43,7 +43,7 @@ function Resizer({ container }: { container: React.RefObject<HTMLDivElement> }) 
     docEl.style.setProperty('--ph-view-container-width', width + 'vw');
   });
   
-  function onDrag(e: DragEvent) {
+  function onDrag(e: React.DragEvent<HTMLSpanElement>) {
     if (!container.current) return;
     const width = docEl.clientWidth;
     const offset = e.clientX;

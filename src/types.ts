@@ -13,7 +13,8 @@ export interface Page {
 export interface QueueItem {
   uuid: string,
   priority: number,
-  type: 'source' | 'card'
+  type: 'source' | 'card',
+  scheduler?: IbScheduler
 }
 
 // Simplified ib data just for queue purposes.
@@ -57,9 +58,77 @@ export interface DocData {
 
 export type ExtractData = DocData | MedData;
 
+export type IbKind =
+  | "source"
+  | "extract"
+  | "question"
+  | "cloze"
+  | "card"
+  | "media"
+  | "pdf";
+
+export type IbStage =
+  | "inbox"
+  | "skim"
+  | "extract"
+  | "elaborate"
+  | "test"
+  | "memorize"
+  | "archived"
+  | "done";
+
+export type IbScheduler = "reading" | "fsrs" | "legacy";
+
+export type FsrsReviewRating = "again" | "hard" | "good" | "easy";
+
+export interface FsrsState {
+  state: "New" | "Learning" | "Review" | "Relearning";
+  difficulty?: number;
+  stability?: number;
+  elapsedDays?: number;
+  scheduledDays?: number;
+  lapses?: number;
+  lastReview?: number;
+  desiredRetention?: number;
+}
+
+export interface MediaFragment {
+  flag?: string;
+  url?: string;
+  format?: string;
+  start?: number;
+  end?: number;
+  urlTimed?: string;
+  volume?: number;
+  rate?: number;
+  loop?: boolean;
+}
+
 export interface IncrementalBlock {
   uuid: string,
+  scheduler: IbScheduler,
+  kind: IbKind,
+  stage: IbStage,
+  value: number,
+  due?: number,
+  reps: number,
   betaParams: BetaParams,
+  reading?: {
+    interval?: number,
+    multiplier?: number
+  },
+  fsrs?: FsrsState,
+  source?: {
+    type?: string,
+    url?: string,
+    path?: string,
+    quote?: string,
+    readpoint?: string | number,
+    pdfPage?: number,
+    pdfHighlightId?: string,
+    mediaStart?: number,
+    mediaEnd?: number
+  },
   sample?: number,
   scheduling?: Scheduling,
   extractData?: ExtractData

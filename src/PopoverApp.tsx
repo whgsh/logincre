@@ -3,7 +3,7 @@ import IbPopover from "./widgets/Popover";
 import { useAppVisible } from "./logseq/events";
 import { useAppDispatch, useAppSelector } from "./state/hooks";
 import { IbViewData, PopoverView, setPopoverView, togglePopoverView } from "./state/viewSlice";
-import sanitize from "sanitize-filename";
+import { sanitizeFilename } from "./utils/utils";
 
 export default function PopoverApp() {
   const visible = useAppVisible();
@@ -14,7 +14,7 @@ export default function PopoverApp() {
   useEffect(() => {
     logseq.provideModel({
       sanitize(s: string) {
-        logseq.UI.showMsg(sanitize(s));
+        logseq.UI.showMsg(sanitizeFilename(s));
       },
       toggleIbPopover(e: any) {
         dispatch(togglePopoverView({ 

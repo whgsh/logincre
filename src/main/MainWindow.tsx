@@ -1,10 +1,8 @@
 import React, { useMemo, useRef } from "react";
 import { useAppDispatch, useAppSelector } from "../state/hooks";
-import { gotBusy, refreshAll } from "./mainSlice";
+import { refreshAll } from "./mainSlice";
 import IbsView from "./IbsView";
 import { startLearning } from "../learn/learnSlice";
-import { queryIncrementalBlocks } from "../logseq/query";
-import { db } from "../db";
 import DueDateView from "./DueDateView";
 import RefsView from "./RefsView";
 import { EditorView, ModalView, setEditorView, setModalView } from "../state/viewSlice";
@@ -17,6 +15,7 @@ export default function MainWindow() {
   const busy = useAppSelector((state) => state.main.busy);
   const totalDue = useAppSelector(state => state.main.totalDue);
   const collections = useAppSelector(state => state.main.collections);
+  const dashboard = useAppSelector(state => state.main.dashboard);
   
   React.useEffect(() => {
     refresh();
@@ -24,26 +23,6 @@ export default function MainWindow() {
 
   async function refresh() {
     await dispatch(refreshAll());
-  }
-
-  async function importToDb() {
-    dispatch(gotBusy(true));
-    try {
-      const ibs = await queryIncrementalBlocks();
-      await Promise.all([ibs.forEach(async (ib) => {
-        console.log(ib.uuid);
-        const block = await logseq.Editor.getBlock(ib.uuid);
-        if (block) {
-          //          await logseq.Editor.upsertBlockProperty(block, 'id', ib.uuid);
-          await logseq.Editor.updateBlock(block.uuid, block.content, {properties: {id: ib.uuid}});
-        }
-      })]);
-      await db.ibs.bulkAdd(ibs);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      dispatch(gotBusy(false));
-    }
   }
 
   async function test() {
@@ -88,6 +67,15 @@ export default function MainWindow() {
         </button>
       </div>
 
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-2 text-sm">
+        <DashboardMetric label="Due FSRS cards" value={dashboard.dueFsrs} />
+        <DashboardMetric label="Due reading blocks" value={dashboard.dueReading} />
+        <DashboardMetric label="Overdue" value={dashboard.overdue} />
+        <DashboardMetric label="New extracts" value={dashboard.newExtracts} />
+        <DashboardMetric label="Archived today" value={dashboard.archivedToday} />
+        <DashboardMetric label="Estimated workload" value={`${dashboard.estimatedWorkloadMinutes}m`} />
+      </div>
+
       <div className="h-full flex space-x-2" ref={ref}>
         <div className="flex flex-col px-2.5 space-y-4" style={{flex: "2 1 0%"}}>
           <DueDateView />
@@ -98,6 +86,15 @@ export default function MainWindow() {
           <IbsView />
         </div>
       </div>
+    </div>
+  );
+}
+
+function DashboardMetric({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="border rounded px-2 py-1">
+      <div className="text-xs text-gray-500">{label}</div>
+      <div className="font-semibold">{value}</div>
     </div>
   );
 }

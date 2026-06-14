@@ -15,9 +15,9 @@ export default function SchedulePopover() {
     dispatch(manuallyScheduled(interval));
   }
   
-  if (!currentIbData) return <></>;
+  if (!currentIbData || !currentIbData.ib.scheduling) return <></>;
 
-  const scheduling = currentIbData.ib.scheduling!;
+  const scheduling = currentIbData.ib.scheduling;
 
   const nextDue = addDays(todayMidnight(), currentIbData.newInterval);
   

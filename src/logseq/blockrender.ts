@@ -61,6 +61,7 @@ function createBlockMutationCallback(blockUuid: string) : MutationCallback {
 async function renderAndObserveBlock(ib: IncrementalBlock, el: Element) {
   renderIb(ib);
   if (BLOCK_OBSERVERS.has(ib.uuid)) return;
+  if (!el.firstChild) return;
   const blockObserver = new MutationObserver(createBlockMutationCallback(ib.uuid));
   blockObserver.observe(el.firstChild, { childList: true, subtree: true });
   BLOCK_OBSERVERS.set(ib.uuid, blockObserver);
@@ -95,9 +96,9 @@ export function setupBlockRenderObserver() {
     }
   });
 
-  observer.observe(
-    parent.document.getElementById('main-content-container'),
-    { childList: true, subtree: true });
+  const container = parent.document.getElementById('main-content-container');
+  if (!container) return;
+  observer.observe(container, { childList: true, subtree: true });
 }
 
 export function renderIbsInPage() {

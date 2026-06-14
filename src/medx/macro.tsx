@@ -10,6 +10,8 @@ export async function renderMedxMacro({ slot, payload }) {
   const dark = await isDark();
   const txtColor = dark ? "text-gray-300" : "text-gray-600";
   const bgColor = dark ? "bg-gray-700" : "bg-gray-100/10";
+  const fragment = parseFragment(payload.arguments) ?? {};
+  const fragmentEnd = typeof fragment.end === 'number' ? secondsToString(fragment.end) : 'end';
 
   let refHtml = '';
   if (false) {
@@ -20,7 +22,7 @@ export async function renderMedxMacro({ slot, payload }) {
       data-slot-id="${slot}"
       data-block-uuid="${payload.uuid}"
     >
-      <span>[${secondsToString(fragment.start ?? 0)}-${fragment.end ? secondsToString(fragment.end) : 'end'}]</span>
+      <span>[${secondsToString(fragment.start ?? 0)}-${fragmentEnd}]</span>
     </button>
 
     <button
@@ -94,17 +96,17 @@ export function renderMediaEmbed({ playerDiv, args, play=false } : RenderMediaPr
   } else {
     let media: HTMLMediaElement;
     if (args.format == 'audio') {
-      media = new Audio(args.urlTimed);
+      media = new Audio(args.urlTimed ?? args.url ?? '');
     } else if (args.format == 'video') {
       media = document.createElement('video');
-      media.src = args.urlTimed || args.url;
+      media.src = args.urlTimed || args.url || '';
     } else {
       return;
     }
     media.controls = true;
     media.onloadedmetadata = function () {
-      media.playbackRate = args.rate;
-      media.loop = args.loop;
+      media.playbackRate = args.rate ?? 1;
+      media.loop = args.loop ?? false;
     };
     media.oncanplay = function() {
       if (play) media.play();

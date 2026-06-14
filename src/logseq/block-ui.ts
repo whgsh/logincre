@@ -1,4 +1,3 @@
-import Beta from "../algorithm/beta";
 import { IncrementalBlock } from "../types";
 import { dateDiffInDays, todayMidnight } from "../utils/datetime";
 
@@ -8,29 +7,13 @@ const sepDiv = `<div
 ></div>`;
 
 export function generateIbUI(ib: IncrementalBlock): string {
- 
-  // Priority 
-  const beta = Beta.fromParams(ib.betaParams);
-  const mean = (beta.mean * 100).toFixed(2);
-  const std = (beta.std() * 100).toFixed(1);
-  const dueDays = ib.scheduling && dateDiffInDays(
-    todayMidnight(), new Date(ib.scheduling.dueDate));
-  let priorityHtml = `${sepDiv}<div class="flex px-1"><span>${mean}%`;
-  if (ib.sample && (dueDays ?? 1) <= 0) {
-    priorityHtml += `<span class="muted"> [${(ib.sample * 100).toFixed(2)}%]</span>`;
-  }
-  priorityHtml += '</span></div>';
-
-  // Scheduling
-  let scheduleHtml = '';
-  if (dueDays) {
-    scheduleHtml = `
-    ${sepDiv}
-    <div class="flex px-1">
-      <span>${dueDays}d</span>
-    </div>
-    `;
-  }
+  const dueDays = ib.due != null ? dateDiffInDays(todayMidnight(), new Date(ib.due)) : null;
+  const dueText = dueDays == null
+    ? "unscheduled"
+    : dueDays <= 0
+      ? "due today"
+      : `due in ${dueDays}d`;
+  const value = ib.value.toFixed(2);
 
   // Document extract
   let extractHtml = '';
@@ -52,7 +35,6 @@ export function generateIbUI(ib: IncrementalBlock): string {
     `;    
   }
   
-  const id = logseq.baseInfo.id;
   let html = `
   <button
     class="flex items-center rounded py-0.5 bg-base-4 hover:bg-secondary/70"
@@ -63,8 +45,38 @@ export function generateIbUI(ib: IncrementalBlock): string {
     <div class="flex font-semibold px-1">
       <span>IB</span>
     </div>
-    ${priorityHtml}
-    ${scheduleHtml}
+    ${sepDiv}
+    <div class="flex px-1"><span>${ib.kind}</span></div>
+    ${sepDiv}
+    <div class="flex px-1"><span>${ib.stage}</span></div>
+    ${sepDiv}
+    <div class="flex px-1"><span>${dueText}</span></div>
+    ${sepDiv}
+    <div class="flex px-1"><span>value ${value}</span></div>
+  </button>
+  <button
+    class="flex items-center rounded py-0.5 bg-base-4 hover:bg-secondary/70"
+    style="font-size: .85rem"
+    data-block-uuid="${ib.uuid}"
+    data-on-click="startReviewBlock"
+  >
+    <div class="flex px-1"><span>Start review</span></div>
+  </button>
+  <button
+    class="flex items-center rounded py-0.5 bg-base-4 hover:bg-secondary/70"
+    style="font-size: .85rem"
+    data-block-uuid="${ib.uuid}"
+    data-on-click="convertBlockToFsrs"
+  >
+    <div class="flex px-1"><span>Convert to FSRS</span></div>
+  </button>
+  <button
+    class="flex items-center rounded py-0.5 bg-base-4 hover:bg-secondary/70"
+    style="font-size: .85rem"
+    data-block-uuid="${ib.uuid}"
+    data-on-click="archiveBlockIb"
+  >
+    <div class="flex px-1"><span>Archive</span></div>
   </button>
   ${extractHtml}
   `;

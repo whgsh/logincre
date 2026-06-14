@@ -1,9 +1,11 @@
 import { BlockEntity } from "@logseq/libs/dist/LSPlugin.user";
 import { counter, toCamelCase } from "../utils/utils";
 import { addDays, toEndOfDay, toStartOfDay, todayMidnight } from "../utils/datetime";
-import Beta from "../algorithm/beta";
 import { Equality, IbFilters, IncrementalBlock, QueueIb, Ref } from "../types";
 import { ibFromProperties } from "../ib/read";
+import { parseIbProperties } from "../db/ibRepository";
+import { scoreQueueItem } from "../algorithm/queueScoring";
+import { queryDueIbs as queryDueDbIbs } from "../db/ibQueries";
 
 export async function queryIncrementalBlocks(where: string = ''): Promise<IncrementalBlock[]> {
   // Identify by ib-due. Put in ?due var. Used downstream.
@@ -28,7 +30,7 @@ export async function queryIncrementalBlocks(where: string = ''): Promise<Increm
     props = Object.assign({}, ...keyValues);
     b.properties = props;
     return ibFromProperties(b.uuid, props);
-  });
+  }).filter((ib: IncrementalBlock | null): ib is IncrementalBlock => ib != null);
   return ibs;
 }
 
@@ -68,10 +70,13 @@ interface IParseQueueIbs {
 }
 
 export function parseQueueIbs({ result, sortByPriority=true }: IParseQueueIbs) : QueueIb[] {
-  let qibs = (result as Array<Array<any>>).map<QueueIb>((r) => {
+  let qibs = (result as Array<Array<any>>).map<QueueIb | null>((r) => {
     const [block, tags] = r;
-    const beta = new Beta(block['properties']['ib-a'], block['properties']['ib-b']);
-    const priority = beta.sample({ prefix: block['uuid'], seedToday: true });
+    const ib = parseIbProperties(block['uuid'], block['properties'] ?? {}, {
+      content: block['content'] ?? "",
+    });
+    if (!ib || ib.stage === "archived" || ib.stage === "done") return null;
+    const priority = scoreQueueItem(ib, new Date());
     const pathRefs = block['path-refs'];
     const pageTags = tags ? tags['tags'] : [];
     const page = block['page'];
@@ -90,7 +95,7 @@ export function parseQueueIbs({ result, sortByPriority=true }: IParseQueueIbs) :
       pageTags,
       refs: [...pathRefs, ...pageTags]
     };
-  });
+  }).filter((qib: QueueIb | null): qib is QueueIb => qib != null);
   if (sortByPriority) {
     qibs = sortQibsByPriority(qibs);
   }
@@ -324,7 +329,7 @@ export async function queryBlockRefs({ uuid, withPriority=false }: IQueryBlockRe
 }
 
 function eqToQueryEq(eq: Equality) {
-  if (eq == '≤') return '<=';Beta
+  if (eq == '≤') return '<=';
   if (eq == '≥') return '>=';
   return eq;
 }
@@ -387,6 +392,8 @@ export function buildIbQueryWhereBlock(filters: Partial<IbFilters>) : string {
   }
 
   return `
+    (not [(get ?prop :ib-stage) "archived"])
+    (not [(get ?prop :ib-stage) "done"])
     ${dueWhere}
     ${refsWhere}
     ${intervalWhere}
@@ -412,16 +419,5 @@ export async function queryIbRefs() : Promise<Ref[]> {
 }
 
 export async function queryTotalDue(dueDate: Date) : Promise<number> {
-  const query = `[
-    :find
-      (count ?b)
-    :where
-      [?b :block/properties ?prop]
-      [(get ?prop :ib-a) _]
-      [(get ?prop :ib-b) _]
-      ${buildIbQueryWhereBlock({ dueDate: dueDate.getTime() })}
-  ]`;
-  const ret = await logseq.DB.datascriptQuery(query);
-  const total = ret.length > 0 ? ret[0][0] : 0;
-  return total;
+  return (await queryDueDbIbs(dueDate)).length;
 }

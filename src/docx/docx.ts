@@ -26,7 +26,7 @@ export async function createDoc({ title, html, uuid, parent }: ICreateDoc) : Pro
 	}
 
 	const properties = await generateNewDocIbProps(uuid);
-	let blockOrPage: PageEntity | BlockEntity;
+	let blockOrPage: PageEntity | BlockEntity | null;
 	if (parent) {
 		blockOrPage = await logseq.Editor.insertBlock(parent, title, { properties });
 	} else {

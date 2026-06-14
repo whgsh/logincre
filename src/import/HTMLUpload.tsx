@@ -8,7 +8,7 @@ import { setModalView } from "../state/viewSlice";
 
 export default function HtmlUpload() {
   const [title, setTitle] = React.useState<string>('');
-  const [article, setArticle] = React.useState<Article>(null);
+  const [article, setArticle] = React.useState<Article | null>(null);
   const [readable, setReadable] = React.useState<boolean>(false);
 	const dispatch = useAppDispatch();
 
@@ -29,6 +29,10 @@ export default function HtmlUpload() {
     const parser = new DOMParser();
     const doc = parser.parseFromString(content, 'text/html');
     const article = new Readability(doc).parse();
+    if (!article) {
+      logseq.UI.showMsg('Unable to parse HTML article', 'error');
+      return;
+    }
     setTitle(article.title);
     setArticle({ content, readableContent: article.content });
   }

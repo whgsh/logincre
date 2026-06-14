@@ -4,8 +4,8 @@ import { ImportFormat, importFormats } from "./types";
 import { BetaParams } from "../types";
 import { initialIntervalFromMean } from "../algorithm/scheduling";
 import { betaFromMean } from "../algorithm/priority";
-import sanitize from "sanitize-filename";
 import { createDoc, generateNewDocIbProps } from "../docx/docx";
+import { sanitizeFilename } from "../utils/utils";
 
 interface ImportState {
   busy: boolean,
@@ -46,10 +46,10 @@ export const { formatSelected, priorityChanged, intervalChanged } = importSlice.
 export const importHtml = (title: string, html: string) => {
   return async (dispatch: AppDispatch, getState: () => RootState) : Promise<boolean> => {
     const state = getState();
-    if (state.import.busy) return;
+    if (state.import.busy) return false;
     dispatch(importSlice.actions.gotBusy(true));
 
-    title = sanitize(title);
+    title = sanitizeFilename(title);
     if (title == '') {
       logseq.UI.showMsg('Sanitized title is empty string', 'error');
       dispatch(importSlice.actions.gotBusy(false));

@@ -8,5 +8,6 @@ export function initialIntervalFromMean(mean: number) : number {
 }
 
 export function nextInterval(ib: IncrementalBlock) : number {
-  return Math.ceil(ib.scheduling!.interval * ib.scheduling!.multiplier);
+  if (!ib.scheduling) return 1;
+  return Math.ceil(ib.scheduling.interval * ib.scheduling.multiplier);
 }

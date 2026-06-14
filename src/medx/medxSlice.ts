@@ -6,6 +6,7 @@ import { BlockEntity, EntityID, PageIdentity } from "@logseq/libs/dist/LSPlugin.
 import { BetaParams } from "../types";
 import { Media, MediaFragment, parseFragmentProperties, parseSourceProperties } from "./media";
 import { ibFromProperties } from "../ib/read";
+import { betaFromMean } from "../algorithm/priority";
 
 export interface MediaAttrs {
   loop: boolean,
@@ -34,7 +35,7 @@ export interface FragmentData {
 }
 
 interface MedxState {
-  media: Media,
+  media: Media | null,
   // At any point, a fragment may be active
   activeFragmentData: FragmentData | null,
   selectedSubRange: number[] | null,
@@ -110,10 +111,32 @@ const medxSlice = createSlice({
     regionChanged(state, action: PayloadAction<number[]>) {
       state.regionRange = action.payload;
     },
+    mediaAttrsChanged(state, action: PayloadAction<Partial<MediaAttrs>>) {
+      state.mediaAttrs = { ...state.mediaAttrs, ...action.payload };
+    },
+    noteChanged(state, action: PayloadAction<string>) {
+      state.note = action.payload;
+    },
+    priorityChanged(state, action: PayloadAction<number>) {
+      state.betaParams = betaFromMean(action.payload).params;
+    },
+    intervalChanged(state, action: PayloadAction<number>) {
+      state.interval = action.payload;
+    },
   }
 });
 
-export const { selectionChanged, toggleFollow, playerProgressed, durationRetrieved, regionChanged } = medxSlice.actions;
+export const {
+  selectionChanged,
+  toggleFollow,
+  playerProgressed,
+  durationRetrieved,
+  regionChanged,
+  mediaAttrsChanged,
+  noteChanged,
+  priorityChanged,
+  intervalChanged,
+} = medxSlice.actions;
 
 // Actions
 
@@ -125,7 +148,7 @@ export const selectMedia = (pageId: PageIdentity | EntityID) => {
       logseq.UI.showMsg('Media page not found', 'error');
       return;
     }
-    const source = parseSourceProperties(page.properties);
+    const source = parseSourceProperties(page.properties ?? {});
     if (source === null) {
       logseq.UI.showMsg('Media page does not contain required properties', 'error');
       return;
@@ -164,7 +187,7 @@ export const selectFragmentBlock = (selection: ISelectMedia) => {
       logseq.UI.showMsg('Ib properties not found', 'warning');
     }
 
-    const beta = Beta.fromParams(ib ? ib.betaParams : {a:1, b:1});
+    const beta = Beta.fromParams(ib?.betaParams ?? {a:1, b:1});
     const data: FragmentData = {
       fragment,
       slotId: selection.slotId,
@@ -179,5 +202,9 @@ export const selectFragmentBlock = (selection: ISelectMedia) => {
 }
 
 export default medxSlice.reducer;
+
+export const extract = () => {
+  return async () : Promise<boolean> => false;
+}
 
 // Selectors

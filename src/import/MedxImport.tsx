@@ -2,7 +2,7 @@ import React, { useMemo } from "react";
 import { useDebounce } from "../utils/utils";
 import { useAppDispatch } from "../state/hooks";
 import { togglePopoverView } from "../state/viewSlice";
-import { MediaFragment, renderFragment } from "../medx/MediaFragment";
+import { MediaFragment, renderFragment } from "../medx/media";
 
 // https://stackoverflow.com/a/27728417/2374668
 function parseYoutubeId(url: string) : string | null {

@@ -3,9 +3,9 @@ import * as ReactDOM from "react-dom/client";
 import { useAppDispatch, useAppSelector } from "./state/hooks";
 import { EditorView, MainView, setEditorView, toggleMainView } from "./state/viewSlice";
 import { selectFragmentBlock, selectMedia } from "./medx/medxSlice";
-import { finishRep } from "./learn/learnSlice";
+import { finishRep, startLearning } from "./learn/learnSlice";
 import { renderMediaEmbed } from "./medx/macro";
-import { refreshCollections } from "./main/mainSlice";
+import { refreshAll, refreshCollections } from "./main/mainSlice";
 import { updateThemeStyle } from "./logseq/theme";
 import { isDark } from "./utils/logseq";
 import { handleSettingsChanged, themeModeChanged } from "./state/appSlice";
@@ -14,6 +14,9 @@ import EditorApp from "./EditorApp";
 import { addListener } from "@reduxjs/toolkit";
 import { parseFragment } from "./medx/media";
 import { openDocFromUUID } from "./docx/docxSlice";
+import { writeIbProperties } from "./db/ibRepository";
+import { createNewFsrsState } from "./algorithm/fsrsScheduler";
+import { renderAndObserveUuid } from "./logseq/blockrender";
 
 export default function App() {
   const view = useAppSelector(state => state.view);
@@ -84,6 +87,32 @@ export default function App() {
         if (!block) return;
         const newContent = block.content.replace('{{renderer :medx_ref', '{{renderer :medx');
         await logseq.Editor.updateBlock(blockUuid, newContent);
+      },
+      async startReviewBlock(e: any) {
+        await logseq.App.pushState('page', { name: e.dataset.blockUuid });
+        dispatch(startLearning('due'));
+      },
+      async convertBlockToFsrs(e: any) {
+        if (!(logseq.settings?.fsrsEnabled as boolean ?? true)) {
+          logseq.UI.showMsg("FSRS scheduler is disabled in Incremental Blocks settings.", "warning");
+          return;
+        }
+        const uuid = e.dataset.blockUuid;
+        await writeIbProperties(uuid, {
+          scheduler: "fsrs",
+          kind: "cloze",
+          stage: "memorize",
+          due: Date.now(),
+          fsrs: createNewFsrsState({
+            desiredRetention: logseq.settings?.fsrsDesiredRetention as number ?? 0.9,
+          }),
+        });
+        await renderAndObserveUuid(uuid);
+      },
+      async archiveBlockIb(e: any) {
+        const uuid = e.dataset.blockUuid;
+        await writeIbProperties(uuid, { stage: "archived", due: undefined });
+        await renderAndObserveUuid(uuid);
       }
     });
 
@@ -97,8 +126,10 @@ export default function App() {
       updateThemeStyle();
     });
 
-    logseq.onSettingsChanged((a, b) =>
-      dispatch(handleSettingsChanged({ old: b, new: a })));
+    logseq.onSettingsChanged((a, b) => {
+      dispatch(handleSettingsChanged({ old: b, new: a }));
+      dispatch(refreshAll());
+    });
 
     const unsub = dispatch(addListener({
       actionCreator: setEditorView,

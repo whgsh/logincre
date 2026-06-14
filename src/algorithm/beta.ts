@@ -38,9 +38,9 @@ class Beta {
 
   static fromProps(props: Record<string, any>) : Beta | null {
     // TODO validate a and b are within bounds
-    const a = parseFloat(props['ibA']);
+    const a = parseFloat(props['ibA'] ?? props['ib-a']);
     if (!Beta.isValidParam(a)) return null;
-    const b = parseFloat(props['ibB']);
+    const b = parseFloat(props['ibB'] ?? props['ib-b']);
     if (!Beta.isValidParam(b)) return null;
     return new this(a, b);
   }

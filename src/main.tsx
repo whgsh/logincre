@@ -21,6 +21,10 @@ import ModalApp from "./ModalApp";
 import { setModalView } from "./state/viewSlice";
 import App from "./App";
 import { setupBlockRendering } from "./logseq/blockrender";
+import { migrateLegacyIbsCommand } from "./db/migration";
+import { setupSelectionWorkflow } from "./logseq/selection";
+import { setupPdfActions } from "./features/pdf/pdfActions";
+import { canUseDbGraph } from "./logseq/dbGraphGuard";
 
 const css = (t: any, ...args: any[]) => String.raw(t, ...args);
 
@@ -52,8 +56,10 @@ function attemptReactRender(id: string, App: () => React.JSX.Element) {
   }
 }
 
-function main() {
+async function main() {
   console.info(`#${pluginId}: MAIN`);
+
+  if (!(await canUseDbGraph())) return;
 
   const rootApp = ReactDOM.createRoot(document.getElementById("app-main")!);
   rootApp.render(
@@ -184,6 +190,10 @@ function main() {
   registerCommand('Convert to ib (include siblings)', onCreateIbWithSiblingsCommand);
   logseq.App.registerCommandPalette({ key: 'ib-convert-selected', label: 'Convert selected to ibs'}, 
     onCreateSelectedIbsCommand);
+  logseq.App.registerCommandPalette({
+    key: 'ib-migrate-db-schema',
+    label: 'Migrate Incremental Blocks to DB-only schema'
+  }, migrateLegacyIbsCommand);
   logseq.Editor.registerSlashCommand('Insert incremental media', insertIncrementalMedia);
 
   logseq.App.onMacroRendererSlotted(handleMacroRendererSlotted);
@@ -204,6 +214,9 @@ function main() {
     binding: logseq.settings!.keyConvertToIb as string,
     mode: 'global'
    }, onCreateIbShortcut);
+
+  setupSelectionWorkflow();
+  setupPdfActions();
 
   document.addEventListener('keydown', function (e) {
     if (e.key == 'Escape') {

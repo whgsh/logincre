@@ -8,6 +8,14 @@ export function toDashCase(str: string) : string {
   return str.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
 }
 
+export function sanitizeFilename(str: string): string {
+  return str
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^\.+$/, "");
+}
+
 export function average(array: number[]) : number {
   return array.reduce((a, b) => a + b) / array.length;
 }
